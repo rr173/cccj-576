@@ -218,6 +218,15 @@ Contribute
 4. Send pull request.
 
 
+Tape transcoding
+================
+
+``thriftpy2.tape`` reads recordings of standard Thrift framed calls and
+transcodes each good frame from Binary to Compact or vice versa, without an
+IDL. See the README for an example; ``decode_tape`` validates a tape without
+producing output.
+
+
 Contributors
 ============
 

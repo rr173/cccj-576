@@ -146,6 +146,40 @@ Async Client
 See the ``examples`` and ``tests`` directories for more usage examples.
 
 
+Transcoding Recorded Thrift Calls
+=================================
+
+``thriftpy2.tape`` decodes and transcodes recordings of framed Thrift calls
+without any IDL. A tape is a forward-only stream of standard Thrift framed
+messages, each carrying one ``CALL`` or ``ONEWAY``. Good frames are re-encoded
+into the other protocol (Binary ↔ Compact); malformed frames are reported per
+frame and never converted into calls. Fields unknown to the transcoder are
+copied structurally, in wire order.
+
+.. code:: python
+
+    from thriftpy2.tape import transcode_tape
+
+    with transcode_tape("calls.tape", "binary", "compact") as tape:
+        for result in tape:
+            if hasattr(result, "output"):
+                # A complete standard framed message in the output protocol.
+                # Large frames are spooled to a temporary file:
+                for chunk in result.output.iter_chunks():
+                    sink.write(chunk)
+            else:
+                # FrameDiagnostic (bad frame) or TapeError (broken outer
+                # framing, which ends the tape).
+                print(result)
+
+Diagnostics report the 1-based frame index, the zero-based source byte
+position from the start of the tape, and a reason. Limits: frames at most
+160 MiB, nesting at most 32 levels (the root parameter struct included).
+Memory use does not grow with frame size, so a 128 MiB frame transcodes well
+within a 96 MiB budget. Use ``decode_tape`` to validate a tape without writing
+output.
+
+
 Migrate from ThriftPy
 =====================
 
