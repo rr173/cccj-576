@@ -8,7 +8,9 @@ Frame Archive (thriftpy2.archive)
 transcoder's temporary directory: close the session and the outputs vanish.
 :mod:`thriftpy2.archive` gives those frames a durable home on local disk so a
 reviewer can reopen the same bytes later, even after the original tape and
-the transcoding session are gone.
+the transcoding session are gone.  Review points can also be handed to
+another station as compact incremental packages, without access to the
+source archive.
 
 Concepts
 ========
@@ -84,6 +86,81 @@ Review points
 Registering a name that already exists raises
 :class:`ReviewAlreadyExists`; opening or revoking an unknown name raises
 :class:`ReviewNotFound`.
+
+Incremental handoff packages
+============================
+
+A correction station often shares only one earlier review point with an
+outside station, not its whole archive.  :func:`export_handoff` turns the
+difference between two review points into a single self-contained binary
+package that can be carried over a one-way byte stream:
+
+.. code:: python
+
+    from thriftpy2.archive import open_archive, export_handoff, import_handoff
+
+    src = open_archive("/var/lib/local-archive")
+    package = src.export_handoff("2026-12-11-run", "2026-12-12-run")
+    # ``package`` is bytes; pass a binary stream or a path as ``output``
+    # instead to avoid holding it in memory.
+
+The outside station imports it against its own copy of the earlier point:
+
+.. code:: python
+
+    dst = open_archive("/var/lib/outside-archive")
+    info = dst.import_handoff(package, "their-own-base-name", "correction-2")
+
+    view = dst.open_review("correction-2")
+    for vol in view.list_volumes():
+        for seq in vol.sequences:
+            exact = view.read_frame(vol.point, vol.volume, seq)
+
+The new review point has exactly the target's collection points, volume
+names, protocol labels, frame sequence numbers and standard Thrift frame
+bytes.  Volumes and frames that existed only in the base are absent.  The
+archive's current volumes and its other review points are not modified, and
+no connection to the source archive is needed.
+
+The package is self-describing and checksummed.  A stream whose ``read``
+returns fewer bytes than requested is handled; the import reads until it has
+the whole package.  Failures are distinguishable and are always raised
+before the new review point is published:
+
+* :class:`HandoffTruncated` - the stream ended early;
+* :class:`HandoffInvalidRange` - a record declares an impossible length,
+  offset, frame count or delta op;
+* :class:`HandoffCorrupt` - a checksum or digest disagrees, or reconstructed
+  bytes do not match their declared digest;
+* :class:`HandoffFormatError` - the stream is not a supported package;
+* :class:`HandoffBaseMismatch` - the local base point is not the point the
+  package was built against.
+
+After any of these the same process can import a complete package.  When the
+package is consumed and removed and the receiving process restarts, the new
+review point still reads every frame; revoking the old base point and
+compacting history does not lose it.
+
+Matching the base point
+-----------------------
+
+The package records the base point's complete volume directory - every
+collection point, volume name, protocol and frame digest.  Import compares
+that directory and the content digests byte for byte against the local base
+point.  Review-point names and local batch ids are not compared, and frame
+lengths are not used as a shortcut: a local base with the same names, frame
+numbers and lengths but different bytes is rejected with
+:class:`HandoffBaseMismatch`.
+
+Package size
+------------
+
+Frames already present verbatim in the base are referenced without carrying
+their bytes, and frames whose sequence exists in the base are encoded as
+anchor-based deltas against the base frame when that is smaller than the
+literal target frame.  A correction that inserts and replaces a few MiB
+inside a large, incompressible frame therefore costs only the changed bytes,
+which keeps the package within a small per-correction transfer budget.
 
 Compaction and concurrency
 ==========================
